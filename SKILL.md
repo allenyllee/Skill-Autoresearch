@@ -9,7 +9,7 @@ Use this skill when the user wants a repeatable loop that improves one skill aga
 
 ## Modes
 
-Support four explicit modes:
+Support these explicit modes:
 
 1. `init`
    Create the autoresearch scaffold for a target skill directory and infer initial optimization goals from the current `SKILL.md`.
@@ -19,6 +19,14 @@ Support four explicit modes:
    Take user-selected candidate goals and promote them into the accepted goal set, then mirror them into `SKILL.md`.
 4. `run`
    Run one autoresearch round against the currently accepted goals.
+5. `collect-real-cases`
+   Gather real-world candidate cases based on the currently accepted goals, but keep them separate from the formal evaluation set until the user accepts them.
+6. `pause-goals`
+   Temporarily disable one or more accepted goals so their guidance and related real-world cases are excluded from optimization rounds.
+7. `resume-goals`
+   Re-enable one or more paused goals.
+8. `collect-more-real-cases`
+   Gather additional candidate real-world cases for one specific goal or a selected subset of goals.
 
 ## Expected Project Shape
 
@@ -28,6 +36,8 @@ The target directory should usually contain:
 - `program.md` - optimization rules for the updater
 - `goals.json` - accepted optimization goals
 - `goal_candidates.json` - proposed goals waiting for user acceptance
+- optional `real_cases.jsonl` - accepted real-world evaluation cases
+- optional `real_case_candidates.jsonl` - gathered real-world cases waiting for user acceptance
 - optional `tests.json`
 - optional evaluator such as `evaluator.py`
 - optional `results.tsv`
@@ -67,13 +77,24 @@ Recommended `goals.json` shape:
   "goals": [
     {
       "id": "goal-001",
+      "source_candidate_id": "candidate-001",
       "title": "Keep output valid JSON",
+      "status": "active",
       "rationale": "Formatting drift breaks downstream evaluation.",
-      "acceptance_hint": "Output must be parseable JSON with no markdown wrapper."
+      "acceptance_hint": "Output must be parseable JSON with no markdown wrapper.",
+      "validation_materialized": false
     }
   ]
 }
 ```
+
+`status` should usually be one of:
+
+- `active`
+- `paused`
+- `archived`
+
+Only `active` goals should drive optimization rounds and real-case collection by default.
 
 Recommended `goal_candidates.json` shape:
 
@@ -84,8 +105,11 @@ Recommended `goal_candidates.json` shape:
     {
       "id": "candidate-001",
       "title": "Tighten sentiment consistency",
+      "status": "candidate",
       "rationale": "Recent failures suggest ambiguous tone handling.",
-      "proposed_acceptance_hint": "Ambiguous mixed tone should choose the dominant sentiment."
+      "proposed_acceptance_hint": "Ambiguous mixed tone should choose the dominant sentiment.",
+      "validation_method": "Add mixed-tone cases and check that the chosen label matches the dominant tone.",
+      "accepted_as_goal_id": null
     }
   ]
 }
@@ -101,6 +125,7 @@ Accepted goals should be mirrored into `SKILL.md` under a stable section such as
 ```
 
 The mirror in `SKILL.md` is user-facing. `goals.json` is the canonical machine-readable source.
+Accepted goals should retain a back-reference to their originating candidate when available, and accepted candidates should retain a forward reference to the created goal id.
 
 ## Goal Generation Mode
 
@@ -113,6 +138,8 @@ When the user asks to "generate goals", "produce goals", or similar:
 5. Do not automatically promote them into `goals.json`.
 6. Present them to the user so the user can accept all, accept some, or reject them.
 
+Each candidate goal should include a proposed validation method. The validation method should explain how the user or runner would tell whether the goal is actually being met.
+
 If the user asks for ten goals, generate ten candidates. If the user accepts only some of them, only those selected goals should become active.
 
 ## Goal Acceptance Mode
@@ -121,10 +148,81 @@ When the user accepts one or more candidate goals:
 
 1. Promote the selected candidates into `goals.json`.
 2. Add their ids to `active_goal_ids`.
-3. Remove or mark those candidates as accepted in `goal_candidates.json`.
-4. Update the `Active Optimization Targets` section in `SKILL.md` so the accepted goals are visible inside the skill itself.
+3. Mark their status as `active`.
+4. Record the originating candidate id on the accepted goal, for example `source_candidate_id`.
+5. In `goal_candidates.json`, keep or mark those candidates as accepted and store the created goal id in `accepted_as_goal_id`.
+6. Update the `Active Optimization Targets` section in `SKILL.md` so the accepted goals are visible inside the skill itself.
+7. Before touching `tests.json` or `evaluator.py`, propose collecting a batch of real-world candidate cases for the newly accepted goals.
+8. If the user agrees, collect the real-world candidate cases first and wait for user review.
+9. After the user reviews and accepts the real-world cases, ask whether validation should now be materialized into `tests.json` and/or `evaluator.py`.
+10. If the user says yes, implement the relevant validation changes.
+11. If the user says no, keep the goal active but leave evaluator and tests unchanged for now.
 
 Do not auto-accept goals without an explicit user choice.
+Do not auto-materialize validation into evaluator/tests without an explicit user choice.
+Do not skip straight to evaluator/test implementation when the goal would benefit from real-world case collection first.
+
+## Goal Pause And Resume
+
+When the user pauses one or more goals:
+
+1. Set those goals to `paused` in `goals.json`.
+2. Remove their ids from `active_goal_ids`.
+3. Keep their historical metadata and related accepted real cases.
+4. Exclude paused goals and their related accepted real cases from normal optimization rounds.
+
+When the user resumes one or more paused goals:
+
+1. Set those goals back to `active`.
+2. Add their ids back to `active_goal_ids`.
+3. Include their related accepted real cases again in future rounds.
+
+## Real-Case Collection Mode
+
+When the user asks to gather real-world cases based on selected or accepted goals:
+
+1. Read `goals.json` and identify the active goals that should drive collection, unless the user explicitly asks to collect for a paused goal.
+2. Derive a collection plan from those goals.
+3. Gather candidate real-world inputs from appropriate sources, which may include web research when allowed.
+4. Store gathered items in `real_case_candidates.jsonl`.
+5. Keep accepted real-world cases in `real_cases.jsonl`.
+6. Do not automatically promote gathered candidates into the accepted real-case set.
+7. Present the gathered cases to the user so the user can choose which ones to accept.
+
+After a new goal is accepted, this collection step should normally happen before asking whether to update `tests.json` or `evaluator.py`.
+
+Each gathered real-world case should include:
+
+- `id`
+- `goal_ids`
+- `status`
+- `bucket`
+- `input`
+- `source_type`
+- `source_ref`
+- `why_this_case`
+- optional `suggested_checks`
+
+Use accepted goals to drive what to collect. For example:
+
+- mixed-sentiment goals should gather tradeoff-heavy review text
+- noisy-input goals should gather typo-heavy, garbled, or partial text
+- neutral-overconfidence goals should gather factual low-affect passages
+
+Prefer concise excerpts, summaries, or transformed samples over long copyrighted source text. When web sources are used, keep source attribution.
+
+By default, gathered candidate cases should have `status: "candidate"`. Accepted real-world cases should typically have `status: "accepted"`. If a related goal is paused, those cases may be kept but excluded from active evaluation.
+
+## Real-Case Acceptance Mode
+
+When the user accepts collected real-world cases:
+
+1. Move the selected items from `real_case_candidates.jsonl` into `real_cases.jsonl`.
+2. Preserve source metadata.
+3. Mark accepted cases with `status: "accepted"`.
+4. Keep the `goal_ids` mapping so cases can be filtered by active goal status.
+5. If the related goal is paused, preserve the case but do not use it in active evaluation until the goal is resumed.
+6. Do not silently add those cases to `tests.json` unless the user explicitly asks to materialize them into the formal evaluator.
 
 ## Operating Model
 
@@ -134,6 +232,8 @@ Treat the project as four layers:
 2. `program.md` defines the research policy.
 3. `goals.json` defines the active optimization objectives.
 4. The current thread orchestrates execution.
+5. Optional real-world case files provide a second evaluation surface.
+6. Goal status controls which goals and cases are currently in play.
 
 Do not merge these roles together unless the user explicitly asks for a simplified setup.
 
@@ -161,6 +261,8 @@ When asked to "run a round" or similar:
    - avoid modifying the optimized skill
    - report score, failures, and comparison to the prior round if available
 9. Summarize whether to accept the revision.
+
+If `real_cases.jsonl` exists, also run a real-world check alongside the fixed evaluator and report whether the skill regressed on the accepted real cases linked to currently active goals.
 
 ## Git Discipline
 
@@ -204,6 +306,7 @@ At the end of a round, report:
 - whether `SkillUpdater` changed the skill
 - which active goals were targeted
 - the runner score or observed result
+- the real-world case outcome if accepted real cases exist
 - the git outcome: keep, discard, or crash when applicable
 - whether the change should be accepted
 - the most important failure mode or next move
