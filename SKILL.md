@@ -293,6 +293,8 @@ When asked to "run a round" or similar:
    - read `program.md`
    - read the accepted goals from `goals.json`
    - update only the target `SKILL.md` and any explicitly allowed behavior files such as `scripts/prepare.py` or `scripts/postprocess.py`
+   - run a basic pre-commit check on the files it changed
+   - if the changed files fail that basic check, fix them before creating the experiment commit
    - avoid global skill installation
    - respect read-only filesystem guardrails on protected files
    - report changes, expected benefit, and risks
@@ -325,11 +327,15 @@ If `program.md` does not define one, default to:
 2. Run experiments on a dedicated branch such as `autoresearch/<tag>`.
 3. Have `SkillUpdater` make one focused revision and commit it before evaluation.
 4. Have `SkillRunner` evaluate that revision by owning the complete canonical skill path.
-5. Record the result in `results.tsv` if the project uses one.
-6. Keep the commit only if the result improves, or ties with a clearly simpler skill.
-7. Revert to the prior accepted commit if the result regresses.
+5. `SkillRunner` must independently re-check executability rather than trusting only `SkillUpdater`.
+6. Record the result in `results.tsv` if the project uses one.
+7. Keep the commit only if the result improves, or ties with a clearly simpler skill.
+8. Revert to the prior accepted commit if the result regresses.
 
 Prefer leaving `results.tsv` untracked unless the user explicitly asks to version experiment logs.
+If the most recent discarded round failed because of a syntax, import, or runtime execution error, the next round should prioritize preventing or fixing that same failure mode before chasing a new score gain.
+`SkillRunner` should perform a basic executability check before formal evaluation, and if the committed files cannot run directly on disk, the round should be marked `invalid` or `discard` without treating the patched run as a valid score.
+`SkillUpdater` should also perform a basic pre-commit check so obviously broken experiment commits are not needlessly added to history.
 
 ## Context Hygiene
 
