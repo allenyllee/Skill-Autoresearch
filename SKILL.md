@@ -301,12 +301,16 @@ When asked to "run a round" or similar:
    - read the latest on-disk `SKILL.md`
    - read the latest allowed behavior files such as `scripts/prepare.py` and `scripts/postprocess.py`
    - read `goals.json`
-   - when the project defines an agent-driven path, use `scripts/prepare.py` before inference and `scripts/postprocess.py` after inference
-   - if the middle inference step should itself be delegated, `SkillUpdater` or `SkillRunner` may spawn a narrow `InferenceWorker` subagent with `fork_context=false`
+   - own the full canonical execution path end-to-end
+   - when the project defines an agent-driven path, run `scripts/prepare.py` before inference and `scripts/postprocess.py` after inference
+   - if the middle inference step should itself be delegated, `SkillRunner` may spawn a narrow `InferenceWorker` subagent with `fork_context=false`
    - evaluate against the accepted goals using the same formal project path as the real skill execution
+   - execute `evaluator.py` itself rather than delegating that responsibility back to the main thread
    - avoid modifying the optimized skill
    - report score, failures, and comparison to the prior round if available
 9. Summarize whether to accept the revision.
+
+The main thread should not manually execute `prepare.py`, `postprocess.py`, or the evaluator when a `SkillRunner` subagent is part of the flow. The main thread should only orchestrate, wait, and decide keep/discard from the runner's report.
 
 If `real_cases.jsonl` exists, also run a real-world check alongside the fixed evaluator and report whether the skill regressed on the accepted real cases linked to currently active goals.
 
@@ -319,7 +323,7 @@ If `program.md` does not define one, default to:
 1. Keep a clean accepted baseline commit.
 2. Run experiments on a dedicated branch such as `autoresearch/<tag>`.
 3. Have `SkillUpdater` make one focused revision and commit it before evaluation.
-4. Have `SkillRunner` evaluate that revision.
+4. Have `SkillRunner` evaluate that revision by owning the complete canonical skill path.
 5. Record the result in `results.tsv` if the project uses one.
 6. Keep the commit only if the result improves, or ties with a clearly simpler skill.
 7. Revert to the prior accepted commit if the result regresses.
@@ -379,7 +383,8 @@ SkillRunner:
 - fork_context=false
 - read the latest <TARGET_DIR>/SKILL.md
 - read <TARGET_DIR>/goals.json
-- evaluate using the same formal path as the real skill execution
+- own the same formal path as the real skill execution end-to-end
+- if needed, spawn a narrow InferenceWorker for the middle inference step
 - do not modify the optimized skill
 - compare against the accepted baseline and recommend keep or discard
 ```
