@@ -36,6 +36,8 @@ The target directory should usually contain:
 - `program.md` - optimization rules for the updater
 - `goals.json` - accepted optimization goals
 - `goal_candidates.json` - proposed goals waiting for user acceptance
+- optional `scripts/runner.py` - executable behavior surface that may be optimized
+- optional `run_eval.py` - harness that runs the current runner against the fixed evaluator
 - optional `real_cases.jsonl` - accepted real-world evaluation cases
 - optional `real_case_candidates.jsonl` - gathered real-world cases waiting for user acceptance
 - optional `tests.json`
@@ -55,6 +57,8 @@ When the user asks to initialize autoresearch for a skill:
    - `program.md`
    - `goals.json`
    - `goal_candidates.json`
+   - `scripts/runner.py` when the skill needs a separate executable behavior surface
+   - `run_eval.py` when evaluation should call the runner through a harness
    - `tests.json` when fixed test cases are needed
    - `evaluator.py` when a local evaluator is needed
    - `results.tsv`
@@ -64,6 +68,26 @@ When the user asks to initialize autoresearch for a skill:
 6. Ensure `SKILL.md` contains an `Active Optimization Targets` section that mirrors the accepted goals.
 
 Keep the scaffold lightweight and local to the target skill directory.
+
+## Execution Split
+
+Prefer this separation when the skill benefits from executable behavior:
+
+1. `evaluator.py`
+   Fixed scoring logic. Treat this as frozen once the user accepts the evaluation design.
+2. `run_eval.py`
+   Execution harness that runs the current skill implementation and feeds outputs into the frozen evaluator.
+3. `scripts/runner.py`
+   The behavior surface that may be optimized alongside `SKILL.md`.
+
+Do not move evaluator-specific scoring logic into `scripts/runner.py`.
+Do not use `run_eval.py` as an excuse to mutate the evaluator's scoring rules.
+When in doubt:
+
+- `evaluator.py` measures
+- `run_eval.py` connects
+- `scripts/runner.py` behaves
+- `SKILL.md` instructs
 
 ## Goal Model
 
@@ -229,11 +253,12 @@ When the user accepts collected real-world cases:
 Treat the project as four layers:
 
 1. `SKILL.md` is the optimization target.
-2. `program.md` defines the research policy.
-3. `goals.json` defines the active optimization objectives.
-4. The current thread orchestrates execution.
-5. Optional real-world case files provide a second evaluation surface.
-6. Goal status controls which goals and cases are currently in play.
+2. `scripts/runner.py` is the executable behavior surface when present.
+3. `program.md` defines the research policy.
+4. `goals.json` defines the active optimization objectives.
+5. The current thread orchestrates execution.
+6. Optional real-world case files provide a second evaluation surface.
+7. Goal status controls which goals and cases are currently in play.
 
 Do not merge these roles together unless the user explicitly asks for a simplified setup.
 
@@ -248,7 +273,7 @@ When asked to "run a round" or similar:
 5. Instruct `SkillUpdater` to:
    - read `program.md`
    - read the accepted goals from `goals.json`
-   - update only the target `SKILL.md` unless `program.md` allows more
+   - update only the target `SKILL.md` and any explicitly allowed behavior files such as `scripts/runner.py`
    - avoid global skill installation
    - respect read-only filesystem guardrails on protected files
    - report changes, expected benefit, and risks
@@ -256,13 +281,19 @@ When asked to "run a round" or similar:
 7. Spawn `SkillRunner` with `fork_context=false`.
 8. Instruct `SkillRunner` to:
    - read the latest on-disk `SKILL.md`
+   - read the latest allowed behavior files such as `scripts/runner.py`
    - read `goals.json`
-   - evaluate against the accepted goals and the local evaluator
+   - evaluate against the accepted goals using the local harness such as `run_eval.py` when present
    - avoid modifying the optimized skill
    - report score, failures, and comparison to the prior round if available
 9. Summarize whether to accept the revision.
 
 If `real_cases.jsonl` exists, also run a real-world check alongside the fixed evaluator and report whether the skill regressed on the accepted real cases linked to currently active goals.
+
+When both `run_eval.py` and `evaluator.py` exist, prefer:
+
+- `run_eval.py` for current skill performance
+- `evaluator.py` as the frozen reference implementation of scoring
 
 ## Git Discipline
 
@@ -288,6 +319,7 @@ Prefer leaving `results.tsv` untracked unless the user explicitly asks to versio
 - If a subagent only needs one local skill draft, tell it to read that draft directly instead of installing it.
 - If `program.md` marks files as protected, prefer actual read-only file attributes on disk.
 - Do not remove read-only protection during a normal round unless the user explicitly asks for a higher-privilege revision mode.
+- If a project uses `evaluator.py` plus `run_eval.py`, keep `evaluator.py` and `run_eval.py` protected and optimize only `SKILL.md` plus allowed behavior files such as `scripts/runner.py`.
 
 ## Acceptance Rules
 
