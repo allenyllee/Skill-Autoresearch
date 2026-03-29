@@ -97,6 +97,7 @@ When the project uses an agent-driven middle step, prefer this flow:
 4. the frozen evaluator scores the final output
 
 The evaluation path should be the same as the real skill path. Do not add a parallel eval-only harness that bypasses the subagent inference step.
+If the target `SKILL.md` explicitly defines the middle step as `subagent inference`, then `SkillRunner` must explicitly spawn an `InferenceWorker`. A round is invalid if `SkillRunner` performs that inference itself without spawning the worker.
 This execution flow belongs in the target `SKILL.md`. Keep `program.md` focused on research policy, optimization rules, and acceptance criteria rather than the skill's behavior definition.
 When in doubt:
 
@@ -303,7 +304,7 @@ When asked to "run a round" or similar:
    - read `goals.json`
    - own the full canonical execution path end-to-end
    - when the project defines an agent-driven path, run `scripts/prepare.py` before inference and `scripts/postprocess.py` after inference
-   - if the middle inference step should itself be delegated, `SkillRunner` may spawn a narrow `InferenceWorker` subagent with `fork_context=false`
+   - if `Execution Flow` defines the middle step as `subagent inference`, `SkillRunner` must spawn a narrow `InferenceWorker` subagent with `fork_context=false`
    - evaluate against the accepted goals using the same formal project path as the real skill execution
    - execute `evaluator.py` itself rather than delegating that responsibility back to the main thread
    - avoid modifying the optimized skill
@@ -384,7 +385,7 @@ SkillRunner:
 - read the latest <TARGET_DIR>/SKILL.md
 - read <TARGET_DIR>/goals.json
 - own the same formal path as the real skill execution end-to-end
-- if needed, spawn a narrow InferenceWorker for the middle inference step
+- if `Execution Flow` says `subagent inference`, explicitly spawn a narrow InferenceWorker for that step
 - do not modify the optimized skill
 - compare against the accepted baseline and recommend keep or discard
 ```
